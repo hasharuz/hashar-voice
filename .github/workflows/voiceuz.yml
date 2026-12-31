@@ -1,0 +1,85 @@
+# Voices the Hashar notes in Uzbek. No secrets, read access only.
+# Ovoz TTS by ali10x (Apache 2.0) reads, Chatterbox (MIT, ResembleAI) gives the voice, toolkit by gokhaneraslan (Apache 2.0)
+# voice/runuz.json says what to make: {"voices": [...], "shards": [...], "of": 8, "way": "fast|full", "piece": 15, "only": "notes or empty"}
+name: voiceuz
+on:
+  push:
+    paths: ['voice/runuz.json']
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.r.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: r
+        run: echo "run=$(tr -d '\n\r' < voice/runuz.json)" >> "$GITHUB_OUTPUT"
+  say:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        voice: ${{ fromJSON(needs.plan.outputs.run).voices }}
+        shard: ${{ fromJSON(needs.plan.outputs.run).shards }}
+    env:
+      MALLOC_ARENA_MAX: 2
+      VOICE: ${{ matrix.voice }}
+      SHARD: ${{ matrix.shard }}
+      OF: ${{ fromJSON(needs.plan.outputs.run).of }}
+      WAY: ${{ fromJSON(needs.plan.outputs.run).way }}
+      PIECE: ${{ fromJSON(needs.plan.outputs.run).piece }}
+      ONLY: ${{ fromJSON(needs.plan.outputs.run).only }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - run: |
+          git clone -q https://github.com/gokhaneraslan/chatterbox-finetuning.git kit
+          git -C kit checkout -q 2a6aba38365782fce8258a6f51708ac19c8093ce
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          pip install -q torch==2.6.0+cpu torchaudio==2.6.0+cpu torchvision==0.21.0+cpu --index-url https://download.pytorch.org/whl/cpu
+          grep -v -E '^(tensorboard|gdown|pandas|hf_transfer|torch)' kit/requirements.txt > r.txt
+          pip install -q -r r.txt "setuptools<81" onnxruntime
+      - run: |
+          B=https://huggingface.co/ResembleAI/chatterbox/resolve/5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18
+          O=https://huggingface.co/ali10x/ovoz-tts-v1/resolve/6db443b3c1984bcdf5a8f026af08c02c19206851
+          mkdir base && cd base
+          for f in ve.safetensors t3_cfg.safetensors s3gen.safetensors conds.pt tokenizer.json; do curl -sSfL --retry 3 -o $f $B/$f; done
+          echo "f0921cab452fa278bc25cd23ffd59d36f816d7dc5181dd1bef9751a7fb61f63c  ve.safetensors
+          914cb1696f47527fe8852ca8f1fe1fa63cb34f76f9c715e84e067b744dd0da81  t3_cfg.safetensors
+          2b78103c654207393955e4900aac14a12de8ef25f4b09424f1ef91941f161d4e  s3gen.safetensors
+          6552d70568833628ba019c6b03459e77fe71ca197d5c560cef9411bee9d87f4e  conds.pt" | sha256sum -c
+          cd ..
+          mkdir ovoz
+          for f in ovoz-tts-v1.onnx uz-frontend.mjs; do curl -sSfL --retry 3 -o ovoz/$f $O/$f; done
+          echo "5dda4e4d24a0079c1c0fc4a0800e7ee87bffdfeb1cbb394a75830224f7806574  ovoz/ovoz-tts-v1.onnx" | sha256sum -c
+          test "$(git hash-object ovoz/uz-frontend.mjs)" = 8aaaa487acafc4700aa318e6104594f98e1ed5bb
+          cp voice/idsuz.mjs .
+          curl -sSfL --retry 3 -o base/s3gen_meanflow.safetensors https://huggingface.co/ResembleAI/chatterbox-turbo/resolve/749d1c1a46eb10492095d68fbcf55691ccf137cd/s3gen_meanflow.safetensors
+          echo "d65cb687a2ed581ee6cc297e919ffefa63386944f42364ae13b78a594945514f  base/s3gen_meanflow.safetensors" | sha256sum -c
+      - id: c
+        uses: actions/cache@v4
+        with: {path: "a.tgz\nm.gguf\ntext", key: gigaedge-1}
+      - if: steps.c.outputs.cache-hit != 'true'
+        run: |
+          H=https://huggingface.co
+          R=d73a095e41605a0c943b3058d37b63e62c77fb5f
+          curl -sSfL --retry 3 -o a.tgz https://github.com/0xShug0/audio.cpp/releases/download/v0.9.9/audio-v0.9.9-bin-ubuntu-x64-cpu-portable.tar.gz
+          curl -sSfL --retry 3 -o m.gguf $H/amx-community/GigaEdge-TTS-GGUF/resolve/main/gigaedge-tts-f32.gguf
+          mkdir -p text
+          for d in yo morph; do curl -sSfL --retry 3 -o text/$d.dict $H/ai-sage/GigaEdge-Models/resolve/$R/tts/model/text/ru/$d.dict; done
+      - run: |
+          echo "a5bd44b4b24f59fd2ad04f9ae9910c53ed6212cfda90ccdf045bad4fc2ad388f  a.tgz" | sha256sum -c
+          echo "ff250ee4c1ab6f22404e5d7ad2edf949c991bb1819bca7f1adef4bdf7e911ab1  m.gguf" | sha256sum -c
+          mkdir -p bin && tar xzf a.tgz -C bin && chmod +x $(find bin -name audiocpp_cli -type f)
+      - run: python voice/ttsuz.py voice/sayuz.zip out "$VOICE" "$SHARD" "$OF" "$WAY" "$PIECE" $ONLY
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: "uz-${{ matrix.voice }}-${{ matrix.shard }}", path: out, retention-days: 14, compression-level: 0}
+      # after the upload: a failure here loses nothing
+      - run: python voice/listenuz.py
+        continue-on-error: true
