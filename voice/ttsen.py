@@ -54,7 +54,9 @@ for d in sorted(Path('lines').iterdir()):
         (out / f'{note}.json').write_text(json.dumps(marks))
         # about 40 s of the middle topic, whole lines: listenen.py hears them later
         i = len(ends) // 2; k = max(1, sum(e <= 40 * SR for e in ends[i]))
-        sf.write(f'check/{note}.wav', pcm[2 * i][:ends[i][k - 1]], SR); Path(f'check/{note}.txt').write_text(' '.join(x['text'] for x in plan[i]['lines'][:k]), encoding='utf8')
+        for j in range(k):
+            a = ends[i][j - 1] + len(hush(GAP)) if j else 0
+            sf.write(f'check/{note}-{j:02d}.wav', np.concatenate([hush(.3), pcm[2 * i][a:ends[i][j]], hush(.3)]), SR); Path(f'check/{note}-{j:02d}.txt').write_text(plan[i]['lines'][j]['text'], encoding='utf8')
         print(f'{voice} {note} {at / SR:.0f}s audio in {time.time() - t0:.0f}s, memory at most {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6:.1f} GB', flush=True)
     except Exception as e: bad.append(note); print(f'::error::{note} {e!r} {getattr(e, "stderr", "")}', flush=True)
 sys.exit(f'failed: {bad}' if bad else 0)
