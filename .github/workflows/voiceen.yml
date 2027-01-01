@@ -1,0 +1,72 @@
+# Voices the Hashar notes in English. No secrets, read access only.
+# Kokoro by hexgrad (Apache 2.0) reads, Chatterbox (MIT, ResembleAI) gives the voice, toolkit by gokhaneraslan (Apache 2.0)
+# voice/runen.json says what to make: {"jobs": [{"name", "voice": "female|male", "read": a Kokoro voice, "way": "own|plain"}], "shards": [...], "of": 1, "first": topics or 0 for all, "only": "notes or empty"}
+name: voiceen
+on:
+  push:
+    paths: ['voice/runen.json']
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.r.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: r
+        run: echo "run=$(tr -d '\n\r' < voice/runen.json)" >> "$GITHUB_OUTPUT"
+  say:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.run).jobs }}
+        shard: ${{ fromJSON(needs.plan.outputs.run).shards }}
+    env:
+      MALLOC_ARENA_MAX: 2
+      VOICE: ${{ matrix.job.voice }}
+      READ: ${{ matrix.job.read }}
+      WAY: ${{ matrix.job.way }}
+      SHARD: ${{ matrix.shard }}
+      OF: ${{ fromJSON(needs.plan.outputs.run).of }}
+      FIRST: ${{ fromJSON(needs.plan.outputs.run).first }}
+      ONLY: ${{ fromJSON(needs.plan.outputs.run).only }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          python -m venv ke
+          ke/bin/pip install -q torch==2.6.0+cpu --index-url https://download.pytorch.org/whl/cpu
+          ke/bin/pip install -q kokoro==0.9.4 "misaki[en]==0.9.4" transformers==4.51.3 soundfile https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
+      - run: |
+          K=https://huggingface.co/hexgrad/Kokoro-82M/resolve/f3ff3571791e39611d31c381e3a41a3af07b4987
+          mkdir k
+          curl -sSfL --retry 3 -o k/config.json $K/config.json
+          curl -sSfL --retry 3 -o k/kokoro-v1_0.pth $K/kokoro-v1_0.pth
+          curl -sSfL --retry 3 -o "k/$READ.pt" "$K/voices/$READ.pt"
+          echo "496dba118d1a58f5f3db2efc88dbdc216e0483fc89fe6e47ee1f2c53f18ad1e4  k/kokoro-v1_0.pth
+          d0a423deabf4a52b4f49318c51742c54e21bb89bbbe9a12141e7758ddb5da701  k/bf_emma.pt
+          f1bc812213dc59774769e5c80004b13eeb79bd78130b11b2d7f934542dab811b  k/bm_george.pt
+          d44935f3135257a9064df99f007fc1342ff1aa767552b4a4fa4c3b2e6e59079c  k/bm_fable.pt" | sha256sum -c --ignore-missing
+      - run: ke/bin/python voice/readen.py voice/sayen.zip "$READ" "$SHARD" "$OF" "$FIRST" $ONLY
+      - run: |
+          git clone -q https://github.com/gokhaneraslan/chatterbox-finetuning.git kit
+          git -C kit checkout -q 2a6aba38365782fce8258a6f51708ac19c8093ce
+          pip install -q torch==2.6.0+cpu torchaudio==2.6.0+cpu torchvision==0.21.0+cpu --index-url https://download.pytorch.org/whl/cpu
+          grep -v -E '^(tensorboard|gdown|pandas|hf_transfer|torch)' kit/requirements.txt > r.txt
+          pip install -q -r r.txt "setuptools<81"
+          mkdir base
+          curl -sSfL --retry 3 -o base/s3gen_meanflow.safetensors https://huggingface.co/ResembleAI/chatterbox-turbo/resolve/749d1c1a46eb10492095d68fbcf55691ccf137cd/s3gen_meanflow.safetensors
+          echo "d65cb687a2ed581ee6cc297e919ffefa63386944f42364ae13b78a594945514f  base/s3gen_meanflow.safetensors" | sha256sum -c
+      - run: python voice/ttsen.py out "$VOICE" "$WAY"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: "en-${{ matrix.job.name }}-${{ matrix.shard }}", path: out, retention-days: 14, compression-level: 0}
+      # after the upload: a failure here loses nothing
+      - run: python voice/listenen.py
+        continue-on-error: true
